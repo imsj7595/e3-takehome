@@ -1,0 +1,79 @@
+diff --git a/csrc/kernel.cu b/csrc/kernel.cu
+index 217765b..dca1efe 100644
+--- a/csrc/kernel.cu
++++ b/csrc/kernel.cu
+@@ -71,7 +71,9 @@ constexpr int LDG_NUM_WARPS = LDG_BLOCK_SIZE / WARP_SIZE;
+ constexpr float LDG_RMS_EPS = 1e-6f;
+ 
+ // LM head
+-constexpr int LDG_VOCAB_SIZE = 151936;
++#ifndef LDG_VOCAB_SIZE
++#define LDG_VOCAB_SIZE 151936
++#endif
+ 
+ struct LDGLayerWeights {
+   const __nv_bfloat16 *input_layernorm_weight;
+@@ -1002,8 +1004,14 @@ __global__ void ldg_lm_head_phase2(const float *__restrict__ block_max_vals,
+   s_max_idxs[tid] = local_idx;
+   __syncthreads();
+ 
+-  for (int s = blockDim.x / 2; s > 0; s >>= 1) {
+-    if (tid < s) {
++  // Start the tree reduction at the next power of two >= blockDim.x and guard
++  // tid + s < blockDim.x. The plain `s = blockDim.x/2` form silently drops a
++  // lane when blockDim.x is not a power of two (e.g. LDG_LM_BLOCK_SIZE=384),
++  // which can lose the global argmax. See architecture_notes.md §11.
++  int s0 = 1;
++  while (s0 < blockDim.x) s0 <<= 1;
++  for (int s = s0 >> 1; s > 0; s >>= 1) {
++    if (tid < s && tid + s < blockDim.x) {
+       if (s_max_vals[tid + s] > s_max_vals[tid]) {
+         s_max_vals[tid] = s_max_vals[tid + s];
+         s_max_idxs[tid] = s_max_idxs[tid + s];
+@@ -1166,8 +1174,13 @@ __global__ void ldg_lm_head_fused(const float *__restrict__ hidden,
+     s_max_idxs[tid] = local_idx2;
+     __syncthreads();
+ 
+-    for (int s = blockDim.x / 2; s > 0; s >>= 1) {
+-      if (tid < s) {
++    // Power-of-two-safe tree reduction (see ldg_lm_head_phase2 / §11): the bare
++    // `s = blockDim.x/2` form drops a lane when blockDim.x (LDG_LM_BLOCK_SIZE,
++    // default 384) is not a power of two, losing the global argmax.
++    int s0 = 1;
++    while (s0 < blockDim.x) s0 <<= 1;
++    for (int s = s0 >> 1; s > 0; s >>= 1) {
++      if (tid < s && tid + s < blockDim.x) {
+         if (s_max_vals[tid + s] > s_max_vals[tid]) {
+           s_max_vals[tid] = s_max_vals[tid + s];
+           s_max_idxs[tid] = s_max_idxs[tid + s];
+@@ -1497,11 +1510,26 @@ extern "C" void launch_ldg_decode_direct(
+       d_barrier_counter, d_barrier_sense, d_kv_flag, d_attn_flag, num_layers,
+       position, input_token_id, max_seq_len, attn_scale);
+ 
+-  cudaMemsetAsync(d_lm_head_counter, 0, sizeof(unsigned int), stream);
+-  ldg_lm_head_fused<<<LDG_LM_NUM_BLOCKS, LDG_LM_BLOCK_SIZE, 0, stream>>>(
++  // LM head as TWO separate launches (phase1 per-block argmax, phase2 cross-block
++  // reduction). The fused single-kernel variant uses an intra-kernel atomic grid
++  // barrier whose phase-2 cross-block reduction drops the global max at small
++  // grid sizes (e.g. LDG_LM_NUM_BLOCKS=16 for the Qwen3-TTS talker's 3072-row
++  // codec_head): phase1 is verified bit-correct per block, but the fused phase2
++  // returns a non-global block max. Splitting into two launches uses the kernel
++  // boundary as the grid sync, so all per-block maxes are globally visible before
++  // the reduction reads them. See docs/architecture_notes.md §11.
++  ldg_lm_head_phase1<<<LDG_LM_NUM_BLOCKS, LDG_LM_BLOCK_SIZE, 0, stream>>>(
+       (const float *)g_normalized, (const __nv_bfloat16 *)lm_head_weight,
+-      (float *)block_max_vals, (int *)block_max_idxs, output_token_id,
+-      d_lm_head_counter, LDG_LM_NUM_BLOCKS);
++      (float *)block_max_vals, (int *)block_max_idxs);
++  // phase2 MUST launch with a power-of-two thread count: its tree reduction
++  // `for (s = blockDim.x/2; s > 0; s >>= 1)` only covers all lanes when blockDim
++  // is a power of two. LDG_LM_BLOCK_SIZE defaults to 384 (non-power-of-two),
++  // which silently drops a reduction lane and can lose the global max — this is
++  // the real cause of the talker's "multi-step divergence". 1024 == sizeof
++  // s_max_vals and handles any LDG_LM_NUM_BLOCKS. See architecture_notes §11.
++  ldg_lm_head_phase2<<<1, 1024, 0, stream>>>(
++      (const float *)block_max_vals, (const int *)block_max_idxs,
++      output_token_id, LDG_LM_NUM_BLOCKS);
+ }
+ 
+ extern "C" void launch_ldg_decode_persistent(

@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Env
+.env
+
+# Models — too big for git
+models/
+*.safetensors
+*.bin
+
+# Audio test artifacts
+*.wav
+
+# Private / binary docs — keep out of git
+*.docx
+
+# Megakernel: the cloned upstream repo (clone into ./megakernel) + build artifacts
+megakernel/
+*.o
+*.so
+*.cubin
+
+# Benchmark logs
+*.log
+results/
+
+# OS
+.DS_Store

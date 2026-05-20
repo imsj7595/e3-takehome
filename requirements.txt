@@ -1,0 +1,33 @@
+# Runtime
+#
+# IMPORTANT version coupling (verified 2026-05-20 on RTX 5090 / CUDA 13.1):
+#   - torch/torchaudio must be installed from the cu130 index, e.g.
+#       pip install torch==2.11.0 torchaudio==2.11.0 \
+#           --index-url https://download.pytorch.org/whl/cu130
+#     torchaudio (needed by qwen-tts) has no cu130 build past 2.11, so pin the
+#     pair to 2.11. The megakernel decode also runs on torch 2.12.0+cu130.
+#   - qwen-tts pins transformers==4.57.3 (the version that ships the Qwen3-TTS
+#     codec). transformers 5.x removed the bundled qwen3_tts model type, so the
+#     talker *reference* is built from transformers.Qwen3Model instead (see
+#     kernel_interface.HuggingFaceBackend). See scripts/setup_gpu_box.sh.
+pipecat-ai[deepgram,openai,local]>=0.0.30
+# qwen-tts: full Qwen3-TTS codec stack (talker + code predictor + 12 Hz vocoder).
+# Used by scripts/synthesize_wav.py and qwen_tts_reference_service.py.
+qwen-tts==0.1.1
+transformers==4.57.3
+torch==2.11.0          # install from the cu130 index (see note above)
+torchaudio==2.11.0     # install from the cu130 index (see note above)
+numpy>=1.26,<2.3
+pydantic>=2.7.0
+huggingface-hub>=0.24.0
+sounddevice>=0.4.7
+safetensors>=0.4.0
+
+# pybind11 + ninja for compiling the megakernel binding on the GPU box
+pybind11>=2.13.0
+ninja>=1.11.0
+
+# Dev / test
+pytest>=8.0
+pytest-asyncio>=0.23
+ruff>=0.5
