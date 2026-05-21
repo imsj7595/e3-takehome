@@ -21,6 +21,13 @@ echo "==> Sanity check: GPU + CUDA"
 nvidia-smi | grep -E "RTX 5090|CUDA" || { echo "no RTX 5090 visible"; exit 1; }
 nvcc --version | grep -E "release"
 
+# Some CUDA base images ship only `python3`, not `python`. The qwen_megakernel
+# build.py and our scripts call bare `python`, so make sure it resolves.
+if ! command -v python >/dev/null 2>&1; then
+    echo "==> 'python' not found; symlinking to python3"
+    ln -sf "$(command -v python3)" /usr/local/bin/python
+fi
+
 # Verified 2026-05-20 on RTX 5090 / CUDA 13.1 (sm_120). torchaudio (needed by
 # qwen-tts) has no cu130 build past 2.11, so pin the whole stack to torch 2.11 +
 # torchaudio 2.11 (cu130). The megakernel decode also benches identically on
@@ -77,6 +84,13 @@ fi
 echo "==> Clearing torch extension cache (force rebuild with patches)"
 rm -rf ~/.cache/torch_extensions /tmp/torch_extensions
 
+echo "==> Installing Pipecat (STT/LLM/TTS pipeline for the demos)"
+# [local] = LocalAudioTransport for the on-box mic demo (scripts/run_demo.py);
+# deepgram/openai = the STT + LLM services, also used by demo_offline_turn.py.
+# Constrained so pipecat's deps can't pull a mismatched torch.
+pip install --quiet -c /tmp/_constraints.txt \
+    "pipecat-ai[deepgram,openai,local]>=0.0.30" requests
+
 echo "==> Install this package (editable) so the scripts/tests can import it"
 cd "${REPO_ROOT}"
 pip install --quiet -e . --no-deps
@@ -97,4 +111,13 @@ echo "==> (optional) Synthesize a WAV you can listen to (no mic needed):"
 echo "    python ${REPO_ROOT}/scripts/synthesize_wav.py --out /workspace/out.wav"
 echo
 echo "==> Done. Megakernel adapted + verified for the Qwen3-TTS talker."
-echo "    Next: scripts/run_demo.py for the live Pipecat voice agent (needs mic + keys)."
+echo
+echo "    Voice agent demo — two ways (see README 'Running the voice demo' +"
+echo "    docs/DEMO_APPROACHES.md):"
+echo "    (a) On THIS box with a local mic (if the machine has audio hardware):"
+echo "          set -a; source .env; set +a"
+echo "          python ${REPO_ROOT}/scripts/run_demo.py"
+echo "    (b) Headless box (e.g. Vast.ai): drive it from your laptop's browser."
+echo "          One offline turn:  python ${REPO_ROOT}/scripts/demo_offline_turn.py \\"
+echo "                               --in-audio you.wav --out reply.wav"
+echo "          Or run the laptop UI (scripts/voice_ui_server.py) — see README."

@@ -10,9 +10,13 @@
 #     codec). transformers 5.x removed the bundled qwen3_tts model type, so the
 #     talker *reference* is built from transformers.Qwen3Model instead (see
 #     kernel_interface.HuggingFaceBackend). See scripts/setup_gpu_box.sh.
+# Pipecat powers the on-box local-mic demo (scripts/run_demo.py: STT->LLM->TTS).
+# The [local] extra is the LocalAudioTransport (mic/speaker on the machine that
+# runs it). See docs/DEMO_APPROACHES.md for why we settled on this + the Mac UI,
+# and what didn't work (WebRTC/TURN on the rented box).
 pipecat-ai[deepgram,openai,local]>=0.0.30
 # qwen-tts: full Qwen3-TTS codec stack (talker + code predictor + 12 Hz vocoder).
-# Used by scripts/synthesize_wav.py and qwen_tts_reference_service.py.
+# Used by scripts/synthesize_wav.py, demo_offline_turn.py, and the reference TTS service.
 qwen-tts==0.1.1
 transformers==4.57.3
 torch==2.11.0          # install from the cu130 index (see note above)
@@ -21,11 +25,21 @@ numpy>=1.26,<2.3
 pydantic>=2.7.0
 huggingface-hub>=0.24.0
 sounddevice>=0.4.7
+soundfile>=0.12        # WAV I/O for synthesize_wav.py / demo_offline_turn.py
 safetensors>=0.4.0
 
 # pybind11 + ninja for compiling the megakernel binding on the GPU box
 pybind11>=2.13.0
 ninja>=1.11.0
+
+# --- Local voice UI (runs on your laptop, NOT the GPU box) ---
+# scripts/voice_ui_server.py serves a browser mic UI and shells out (ssh/scp) to
+# the box to run one STT->LLM->TTS turn. Needs ffmpeg on PATH (system install,
+# e.g. `brew install ffmpeg`) to transcode the browser's webm recording to wav.
+fastapi>=0.110
+uvicorn>=0.29
+python-multipart>=0.0.9
+requests>=2.31
 
 # Dev / test
 pytest>=8.0
